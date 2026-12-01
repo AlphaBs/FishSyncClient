@@ -75,13 +75,15 @@ public class HttpMetadataProgressTests
             using var client = new HttpClient(new StubHandler(_ => Response([1, 2, 3], 3)));
             var source = Source(client, new() { Size = 99 });
             var target = new LocalSyncFile(RootedPath.Create(root, "file.bin", new PathOptions()));
+            await File.WriteAllTextAsync(target.Path.GetFullPath(), "original");
 
             await Assert.ThrowsAsync<FileIntegrityException>(() =>
                 new ParallelSyncFilePairSyncer(1).CompareAndSyncFilePairs(
                     [new(source, target)], new LocalFileSizeComparer(), null, null, default));
 
             Assert.Equal(99, source.Metadata!.Size);
-            Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(target.Path.GetFullPath()));
+            Assert.Equal("original", await File.ReadAllTextAsync(target.Path.GetFullPath()));
+            Assert.Single(Directory.EnumerateFiles(root));
         }
         finally
         {
