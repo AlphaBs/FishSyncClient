@@ -31,6 +31,60 @@ public class LocalSyncFileTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task incomplete_copy_preserves_destination(bool existing, bool cancel)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = RootedPath.Create(root.FullName, "file.bin", new PathOptions());
+            if (existing)
+                await File.WriteAllTextAsync(path.GetFullPath(), "original");
+
+            using var cancellation = new CancellationTokenSource();
+            var pair = new SyncFilePair(new InterruptedSource(path, cancellation, cancel), new LocalSyncFile(path));
+            var transfer = pair.SyncContent(cancellationToken: cancellation.Token);
+            if (cancel)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfer);
+            else
+                await Assert.ThrowsAsync<IOException>(() => transfer);
+
+            if (existing)
+            {
+                Assert.Equal("original", await File.ReadAllTextAsync(path.GetFullPath()));
+                Assert.Single(root.GetFileSystemInfos());
+            }
+            else
+            {
+                Assert.Empty(root.GetFileSystemInfos());
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class InterruptedSource(RootedPath path, CancellationTokenSource cancellation, bool cancel)
+        : LocalSyncFile(path)
+    {
+        public override async Task CopyTo(Stream destination, IProgress<ByteProgress>? progress, CancellationToken cancellationToken)
+        {
+            await destination.WriteAsync(new byte[] { 1, 2 }, cancellationToken);
+            if (cancel)
+            {
+                cancellation.Cancel();
+                return;
+            }
+
+            throw new IOException("복사 중단");
+        }
+    }
+
     private sealed class CollectingProgress<T> : IProgress<T>
     {
         public List<T> Values { get; } = new();

@@ -452,8 +452,11 @@ public sealed class SyncRulesTests : IDisposable
         }, true));
 
         Assert.Equal(2, calls);
-        Assert.Equal("new", ReadTarget("added.txt"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(TargetRoot));
         Assert.Empty(_comparer.Paths);
+
+        await Run(new SyncerOptions { Rules = [Rule(action)] }, true);
+        Assert.Equal("new", ReadTarget("added.txt"));
     }
 
     [Fact]
