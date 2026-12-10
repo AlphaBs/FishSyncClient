@@ -4,33 +4,36 @@ internal class StreamProgressHelper
 {
     public const int DefaultBufferLength = 65536;
 
-    public static async Task CopyStreamWithProgressPerBuffer(
+    public static async Task<bool> TryCopyStreamWithProgressPerBuffer(
         Stream source, 
         Stream destination,
         long bufferSize,
-        IProgress<long>? progress, 
+        IProgress<long> progress,
+        Func<Exception, bool> retryReadFailure,
         CancellationToken cancellationToken)
     {
-        if (progress == null)
-        {
-            await source.CopyToAsync(destination, cancellationToken);
-            return;
-        }
-
         var copyBuffer = new byte[bufferSize];
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            int bytesRead = await source.ReadAsync(
-                copyBuffer, 
-                0, 
-                copyBuffer.Length,
-                cancellationToken)
-                .ConfigureAwait(false);
+            int bytesRead;
+            try
+            {
+                bytesRead = await source.ReadAsync(
+                    copyBuffer,
+                    0,
+                    copyBuffer.Length,
+                    cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (retryReadFailure(exception))
+            {
+                return false;
+            }
 
             if (bytesRead == 0)
-                break;
+                return true;
 
             await destination.WriteAsync(
                 copyBuffer, 
