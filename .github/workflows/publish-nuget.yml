@@ -1,0 +1,68 @@
+name: Publish FishSyncClient to NuGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: FishSyncClient release tag (e.g. v1.0.1)
+        required: true
+        type: string
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out release source
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a release tag in vMAJOR.MINOR.PATCH format." >&2
+            exit 1
+          fi
+
+          release_commit=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$release_commit" HEAD; then
+            echo "The release tag must reference a commit on main." >&2
+            exit 1
+          fi
+
+          git switch --detach "$release_commit"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Pack FishSyncClient
+        run: |
+          version=$(dotnet msbuild src/FishSyncClient.csproj -getProperty:PackageVersion -p:TargetFramework=net10.0)
+          if [[ "v$version" != "$RELEASE_TAG" ]]; then
+            echo "The release tag must match the FishSyncClient package version." >&2
+            exit 1
+          fi
+
+          dotnet pack src/FishSyncClient.csproj --configuration Release --output artifacts/nuget
+          test -f "artifacts/nuget/FishSyncClient.$version.nupkg"
+
+      - name: Sign in to NuGet.org
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: nuget
+        with:
+          user: ksi123456ab
+
+      - name: Publish FishSyncClient
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "artifacts/nuget/FishSyncClient.${RELEASE_TAG#v}.nupkg" \
+            --source https://api.nuget.org/v3/index.json \
+            --api-key "$NUGET_API_KEY"
