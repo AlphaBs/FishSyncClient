@@ -1,10 +1,12 @@
 ﻿using FishSyncClient.Internals;
 using FishSyncClient.Progress;
+using System.Net.Sockets;
 
 namespace FishSyncClient.Files;
 
 public class ReadableHttpSyncFile : SyncFile
 {
+    private const int MaxBodyReadRetries = 3;
     private readonly HttpClient _httpClient;
 
     public ReadableHttpSyncFile(RootedPath path, HttpClient httpClient) : base(path)
@@ -51,21 +53,53 @@ public class ReadableHttpSyncFile : SyncFile
 
     public override async Task CopyTo(Stream destination, IProgress<ByteProgress>? progress, CancellationToken cancellationToken)
     {
-        var registeredSize = Metadata?.Size ?? 0;
-        using var sourceStream = await OpenReadStream(cancellationToken);
-        var transferSize = sourceStream is ResponseStream responseStream
-            ? responseStream.ContentLength ?? registeredSize
-            : registeredSize;
-        progress?.Report(new ByteProgress(transferSize - registeredSize, 0));
+        cancellationToken.ThrowIfCancellationRequested();
+        long? appendPosition = null;
+        if (destination.CanSeek && destination.Position == destination.Length)
+            appendPosition = destination.Position;
 
-        var buffer = StreamProgressHelper.GetBufferSize(transferSize);
-        await StreamProgressHelper.CopyStreamWithProgressPerBuffer(
-            sourceStream,
-            destination,
-            buffer,
-            new SyncProgress<long>(read => 
-                progress?.Report(new ByteProgress(0, read))),
-            cancellationToken);
+        var registeredSize = Metadata?.Size ?? 0;
+        for (var retry = 0; ; retry++)
+        {
+            long written = 0;
+            long sizeAdjustment;
+            using (var sourceStream = await OpenReadStream(cancellationToken))
+            {
+                var transferSize = registeredSize;
+                if (sourceStream is ResponseStream responseStream)
+                    transferSize = responseStream.ContentLength ?? registeredSize;
+
+                sizeAdjustment = transferSize - registeredSize;
+                progress?.Report(new ByteProgress(sizeAdjustment, 0));
+
+                var copied = await StreamProgressHelper.TryCopyStreamWithProgressPerBuffer(
+                    sourceStream,
+                    destination,
+                    StreamProgressHelper.GetBufferSize(transferSize),
+                    new SyncProgress<long>(bytes =>
+                    {
+                        written += bytes;
+                        progress?.Report(new ByteProgress(0, bytes));
+                    }),
+                    exception => retry < MaxBodyReadRetries
+                        && (written == 0 || appendPosition.HasValue)
+                        && !cancellationToken.IsCancellationRequested
+                        && exception is IOException or SocketException or HttpRequestException,
+                    cancellationToken);
+                if (copied)
+                    return;
+            }
+
+            // 스트림 끝에 추가한 데이터만 원래 내용을 건드리지 않고 되돌릴 수 있다.
+            if (written > 0 && appendPosition is { } position)
+            {
+                destination.SetLength(position);
+                destination.Position = position;
+            }
+
+            progress?.Report(new ByteProgress(-sizeAdjustment, -written));
+            await Task.Delay(TimeSpan.FromMilliseconds(250 * (retry + 1)), cancellationToken);
+        }
     }
 
     private sealed class ResponseStream : Stream
