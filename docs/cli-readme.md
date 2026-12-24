@@ -2,6 +2,8 @@
 
 로컬 폴더와 FishSyncServer bucket을 동기화하는 CLI입니다. 실행 파일 하나로 동작하며 .NET 런타임은 필요 없습니다.
 
+macOS용 ZIP은 Apple Silicon Mac에서 실행합니다. 공증 확인을 위해 처음 실행할 때 macOS가 Apple 서버에 연결할 수 있어야 합니다.
+
 ## 시작하기
 
 1. ZIP을 전용 폴더에 풀고 터미널에서 그 폴더로 이동합니다. `config/config.json`과 `.env`는 현재 작업 폴더 기준으로 읽습니다.

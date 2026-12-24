@@ -17,7 +17,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 SUPPORTED_RIDS = (
     "win-x64", "win-arm64",
     "linux-x64", "linux-arm64",
-    "osx-x64", "osx-arm64",
+    "osx-arm64",
 )
 
 
@@ -86,21 +86,72 @@ def create_archive(package, destination):
         os.replace(archive_path, destination)
 
 
+def sign_macos(binary):
+    identity = os.environ.get("APPLE_SIGNING_IDENTITY")
+    if not identity:
+        result = subprocess.check_output(
+            ["security", "find-identity", "-v", "-p", "codesigning"], text=True,
+        )
+        identities = re.findall(
+            r'^\s*\d+\) ([A-Fa-f0-9]{40}) "Developer ID Application:', result, re.MULTILINE,
+        )
+        if len(identities) != 1:
+            raise ValueError("Set APPLE_SIGNING_IDENTITY to a valid Developer ID Application identity.")
+        identity = identities[0]
+
+    subprocess.run(
+        [
+            "codesign", "--force", "--sign", identity, "--identifier", "dev.ksi.fishsync.cli",
+            "--options", "runtime", "--timestamp", str(binary),
+        ],
+        check=True,
+    )
+    requirement = "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    subprocess.run(
+        ["codesign", "--verify", "--strict", "-R", requirement, str(binary)],
+        check=True,
+    )
+
+
+def notarize_macos(archive):
+    profile = os.environ.get("APPLE_NOTARY_PROFILE") or "snowfrost-notary"
+    result = subprocess.check_output(
+        ["xcrun", "notarytool", "submit", str(archive), "--keychain-profile", profile,
+         "--wait", "--output-format", "json"],
+        text=True,
+    )
+    report = json.loads(result)
+    print(result)
+    if report.get("status") != "Accepted":
+        if submission_id := report.get("id"):
+            subprocess.run(["xcrun", "notarytool", "log", submission_id, "--keychain-profile", profile])
+        raise ValueError("Apple did not accept the CLI ZIP for notarization.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", choices=SUPPORTED_RIDS, help="생략하면 현재 OS·아키텍처")
+    parser.add_argument("--no-sign", action="store_true", help="macOS 로컬 검증용 ZIP 생성")
     arguments = parser.parse_args()
     current_rid = host_rid()
     rid = arguments.rid or current_rid
+    if rid not in SUPPORTED_RIDS:
+        parser.error(f"지원하지 않는 빌드 대상입니다: {rid}")
+    macos = rid == "osx-arm64"
+    if macos and current_rid != rid:
+        parser.error("macOS CLI는 Apple Silicon 네이티브 환경에서 빌드해야 합니다.")
+    if arguments.no_sign and not macos:
+        parser.error("--no-sign은 macOS 빌드에서만 사용할 수 있습니다.")
     if rid.split("-")[0] != current_rid.split("-")[0]:
         parser.error("NativeAOT는 대상 OS에서 빌드해야 합니다. 해당 OS에서 실행해 주세요.")
 
     version = project_version()
-    staging = REPOSITORY / "artifacts/staging/cli" / rid
+    suffix = "-unsigned" if arguments.no_sign else ""
+    staging = REPOSITORY / "artifacts/staging/cli" / f"{rid}{suffix}"
     releases = REPOSITORY / "artifacts/releases"
     staging.parent.mkdir(parents=True, exist_ok=True)
     releases.mkdir(parents=True, exist_ok=True)
-    destination = releases / f"FishSyncClientCli-{rid}-{version}.zip"
+    destination = releases / f"FishSyncClientCli-{rid}-{version}{suffix}.zip"
 
     # 매번 빈 디렉토리에서 게시해 이전 결과물과 개인 파일이 섞이지 않게 한다.
     with tempfile.TemporaryDirectory(prefix=f".{rid}-", dir=staging.parent) as temporary:
@@ -113,14 +164,21 @@ def main():
                 "dotnet", "publish", "cli/cli.csproj",
                 "-c", "Release", "-r", rid,
                 "--self-contained", "true",
-                "-p:PublishAot=true", "-p:DebugType=None", "-p:DebugSymbols=false",
+                "-p:DebugType=None", "-p:DebugSymbols=false",
                 "-o", str(published),
             ],
             cwd=REPOSITORY,
             check=True,
         )
         prepare_package(published, package, rid)
-        create_archive(package, destination)
+        if macos and not arguments.no_sign:
+            sign_macos(package / "cli")
+            pending_archive = working_directory / destination.name
+            create_archive(package, pending_archive)
+            notarize_macos(pending_archive)
+            os.replace(pending_archive, destination)
+        else:
+            create_archive(package, destination)
         if staging.exists():
             shutil.rmtree(staging)
         shutil.move(str(package), str(staging))

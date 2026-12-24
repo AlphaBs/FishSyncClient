@@ -46,7 +46,9 @@ GUI는 .NET 10 일반 게시를 유지하고, CLI에만 `PublishAot=true`를 설
 - .NET 10에서 불필요한 패키지 참조와 nullable 경고 정리.
 - Tmds.DBus.Protocol 0.21.3 및 테스트 SDK 17.11.1로 기존 보안 경고 정리.
 
-## 재현
+## 당시 검증 재현
+
+현재 릴리스는 로컬에서 패키징합니다. [CLI 릴리스 절차](cli-release.md)를 참고하세요.
 
 ```sh
 dotnet build FishSyncClient.sln -c Release -m:1
