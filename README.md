@@ -24,14 +24,15 @@ dotnet run --project cli --no-launch-profile -- pull my-bucket --root /absolute/
 .NET 10 SDK, Python 3, 대상 OS의 NativeAOT 빌드 도구가 필요합니다. 다른 OS용은 해당 OS에서 빌드해야 합니다.
 
 ```sh
-python3 scripts/release-cli.py                  # 현재 OS·아키텍처
-python3 scripts/release-cli.py --rid linux-x64  # win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64
-# 또는: task cli
+python3 scripts/release-cli.py --rid linux-x64
+python3 scripts/release-cli.py --rid win-x64
+python3 scripts/release-cli.py --rid osx-arm64  # Apple Silicon Mac에서 서명 및 공증
+# 또는: task cli -- --rid osx-arm64
 ```
 
-버전은 `cli/cli.csproj`의 `Version`을 따릅니다. 결과는 `artifacts/releases/FishSyncClientCli-<RID>-<Version>.zip`이며, 실행 파일·[CLI README](docs/cli-readme.md)·인증 정보가 없는 `config/config.json`이 들어갑니다.
+Windows와 Linux는 x64·ARM64를, macOS는 Apple Silicon(`osx-arm64`)을 지원합니다. RID를 생략하면 현재 호스트를 기준으로 선택합니다. macOS 업데이트 채널은 `darwin/aarch64`입니다.
 
-Windows·Linux x64와 macOS ARM64를 한 번에 빌드하려면 GitHub Actions의 **CLI NativeAOT packages** 워크플로를 실행합니다. 각 OS에서 ZIP을 만들고 파일 목록 조회·다운로드·업로드를 검사합니다. 완료 후 실행 페이지의 `cli-release-<RID>` 아티팩트에서 ZIP을 받을 수 있습니다. macOS의 .NET RID는 `osx-arm64`이며 업데이트 채널은 `darwin/aarch64`입니다.
+버전은 `cli/cli.csproj`의 `Version`을 따릅니다. 결과는 `artifacts/releases/FishSyncClientCli-<RID>-<Version>.zip`이며, 실행 파일·[CLI README](docs/cli-readme.md)·인증 정보가 없는 `config/config.json`이 들어갑니다. 릴리스는 로컬에서 패키징합니다. [macOS 서명·공증 및 실행 검증](docs/cli-release.md)을 참고하세요.
 
 CLI는 `PublishAot=true`로 게시합니다. 검사 결과와 재현 명령은 [NativeAOT 검사](docs/nativeaot-audit.md)를 참고하세요.
 

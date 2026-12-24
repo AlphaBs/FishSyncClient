@@ -7,7 +7,7 @@ vars:
 
 tasks:
   cli:
-    desc: Package CLI Release NativeAOT for the current host (requires Python 3)
+    desc: Package CLI Release NativeAOT locally (sign and notarize on Apple Silicon)
     dir: '{{.ROOT_DIR}}'
     cmds:
       - 'python3 scripts/release-cli.py {{.CLI_ARGS}}'
